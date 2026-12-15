@@ -15,7 +15,7 @@ You do not need x86 builds of the tools, QEMU or x86 libraries.
 
   | Build    | For                                         | Needs           |
   |----------|---------------------------------------------|-----------------|
-  | `rva23`  | RVA23 CPUs, such as the SpacemiT K3         | glibc GLIBC_RVA |
+  | `rva23`  | RVA23 CPUs, such as the SpacemiT K3         | glibc 2.38      |
   | `rv64gc` | Other RISC-V CPUs, such as the SpacemiT K1  | glibc GLIBC_GC  |
 
   With an older glibc, use `--build-box64`.

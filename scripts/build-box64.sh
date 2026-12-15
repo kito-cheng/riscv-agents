@@ -49,6 +49,8 @@ else
 fi
 commit="$(git -C "$src" rev-parse HEAD)"
 
+# Box64 makes src/git_head.h only when it is missing, so it can name an older commit.
+rm -f "$src/src/git_head.h"
 # Box64 does not link with lld, so use ld.bfd.
 cmake -S "$src" -B "$src/$build" -DRV64=1 -DRV64_DYNAREC=ON -DRV64_MARCH="$march" \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=bfd
