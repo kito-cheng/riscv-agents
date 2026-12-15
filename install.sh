@@ -105,15 +105,16 @@ main() {
     printf 'clear_proxy=%s\nagents=%s\n' "$proxy" "$agents" > "$config"
     if [ "$proxy" = 1 ]; then echo "Proxy settings: cleared"; else echo "Proxy settings: kept"; fi
 
+    local failed=""
     for a in claude codex agy; do
         want "$a" "$agents" && is_ours "$bin/$a" || continue
         echo "== Install $a"
         if [ "$a" = claude ] && [ -n "$claude_ver" ]; then
-            "$bin/claude" update "$claude_ver"
+            "$bin/claude" update "$claude_ver" || failed="$failed $a"
         elif [ -L "$root/share/$a-box64/current" ]; then
             echo "Keep version $(basename "$(readlink "$root/share/$a-box64/current")") (run '$a update' to update)"
         else
-            "$bin/$a" update
+            "$bin/$a" update || failed="$failed $a"
         fi
     done
 
@@ -127,6 +128,7 @@ main() {
         *":$bin:"*) ;;
         *) echo "NOTE: add this to your shell startup file: export PATH=\"$bin:\$PATH\"" ;;
     esac
+    [ -z "$failed" ] || die "not installed:$failed (see the messages above)"
 }
 
 usage() { sed -n 2,13p "$self" 2>/dev/null | cut -c3- || echo "see README.md"; }
