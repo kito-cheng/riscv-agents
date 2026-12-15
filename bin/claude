@@ -1,0 +1,243 @@
+#!/bin/bash
+# claude: run the official x86-64 Claude Code under a patched Box64.
+# Launcher from ai-agent-riscv-port-collection; install.sh replaces it.
+#
+# Files in PREFIX (<install root>/share/claude-box64, found from this file):
+#   box64               patched Box64
+#   versions/<version>  official linux-x64 Claude Code files, not changed
+#   current, previous   links into versions/
+#   claude              link to current; the path given to Box64
+#   config              settings from install.sh
+#
+# Commands (all other arguments go to Claude Code):
+#   claude update [latest|stable|<version>]
+#   claude --box64-status
+#   claude --box64-rollback
+# See README.md.
+set -eu
+
+[ "$(uname -m)" = riscv64 ] || { echo "claude: this only runs on riscv64, not $(uname -m)" >&2; exit 1; }
+PREFIX="$(dirname "$(dirname "$(readlink -f "$0")")")/share/claude-box64"
+box64="$PREFIX/box64"
+versions="$PREFIX/versions"
+base_url="${CLAUDE_BOX64_BASE_URL:-https://downloads.claude.ai/claude-code-releases}"
+
+export DISABLE_AUTOUPDATER=1
+export BOX64_LOG="${BOX64_LOG:-0}"
+export BOX64_NOBANNER="${BOX64_NOBANNER:-1}"
+# Bun links mimalloc statically; let it handle its own malloc/free
+# (Box64 replacing them breaks Claude Code 2.1.296 and later)
+export BOX64_MALLOC_HACK="${BOX64_MALLOC_HACK:-1}"
+export BOX64_DYNACACHE_COMPRESS="${BOX64_DYNACACHE_COMPRESS:-0}"
+# Precise float -> int conversion. The fast default saturates out-of-range
+# CVTT* results instead of returning the x86 "integer indefinite" value, which
+# JavaScriptCore checks to take its ToInt32/ToUint32 slow path: `x >>> 0` and
+# `x | 0` then give wrong results for doubles >= 2^31 (seen as a broken LCG).
+# FASTROUND=2 is also correct with the local Box64 patch (only int -> float is
+# fast there), but gains little over 0. Costs ~4% on -p.
+export BOX64_DYNAREC_FASTROUND="${BOX64_DYNAREC_FASTROUND:-0}"
+# Pin the cache folder so it does not follow a temporary HOME (smoke tests).
+# The cache key does not include the Box64 build, so stale translations from
+# an older box64 would be reused: keep one folder per build (size-mtime).
+# An inherited BOX64_DYNACACHE_FOLDER (a session started from inside another
+# one) is ignored on purpose; override with CLAUDE_BOX64_DYNACACHE_FOLDER.
+if [ -n "${CLAUDE_BOX64_DYNACACHE_FOLDER:-}" ]; then
+    export BOX64_DYNACACHE_FOLDER="${CLAUDE_BOX64_DYNACACHE_FOLDER%/}/"
+else
+    export BOX64_DYNACACHE_FOLDER="$HOME/.cache/box64/$(stat -L -c '%s-%Y' "$box64" 2>/dev/null || echo unknown)/"
+fi
+mkdir -p "$BOX64_DYNACACHE_FOLDER" 2>/dev/null || true
+# install.sh --noproxy, or the answer to its question.
+if grep -qsx 'clear_proxy=1' "$PREFIX/config"; then
+    unset http_proxy https_proxy no_proxy all_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY
+fi
+
+die() { echo "claude: $*" >&2; exit 1; }
+
+json_get() {   # json_get <jq-path> < json
+    if command -v jq >/dev/null 2>&1; then
+        jq -r "$1 // empty"
+    else
+        python3 -c 'import json,sys
+v = json.load(sys.stdin)
+for k in [p.strip("\"") for p in sys.argv[1].replace("[", ".").replace("]", "").split(".") if p]:
+    v = v.get(k) if isinstance(v, dict) else None
+print("" if v is None else v)' "$1"
+    fi
+}
+
+version_of() { [ -L "$PREFIX/$1" ] && basename "$(readlink "$PREFIX/$1")" || true; }
+
+current_binary() {
+    if [ -L "$PREFIX/current" ]; then
+        readlink -f "$PREFIX/current"
+    fi
+}
+
+set_link() {   # set_link <name> <version>: atomic symlink switch
+    ln -sfn "versions/$2" "$PREFIX/.$1.tmp"
+    mv -Tf "$PREFIX/.$1.tmp" "$PREFIX/$1"
+}
+
+drop_cache() {   # drop_cache <file basename>: remove its DynaCache files
+    rm -f "${BOX64_DYNACACHE_FOLDER%/}/$1"-*.box64
+}
+
+smoke_test() {   # smoke_test <binary> <version>
+    local bin="$1" ver="$2" tmp out rc
+    tmp="$(mktemp -d)"
+    echo '{"hasCompletedOnboarding": true, "autoUpdates": false}' > "$tmp/.claude.json"
+    echo "Smoke test under Box64 (first run translates code, may take a minute)..."
+    out="$(cd "$tmp" && HOME="$tmp" timeout --foreground 600 "$box64" "$bin" --version 2>&1 </dev/null)" || true
+    if [ "$out" != "$ver (Claude Code)" ]; then
+        echo "  --version: unexpected output: $(printf '%s' "$out" | tail -3)" >&2
+        rm -rf "$tmp"; return 1
+    fi
+    echo "  --version ok"
+    if ! (cd "$tmp" && HOME="$tmp" timeout --foreground 600 "$box64" "$bin" --help </dev/null > "$tmp/help.out" 2>&1); then
+        echo "  --help failed: $(tail -3 "$tmp/help.out")" >&2
+        rm -rf "$tmp"; return 1
+    fi
+    echo "  --help ok"
+    # Exercises worker threads, the allocator and the network stack. With a
+    # dummy key the expected result is an API error, not a crash.
+    rc=0
+    (cd "$tmp" && HOME="$tmp" ANTHROPIC_API_KEY="sk-ant-api03-claude-box64-smoke-test-invalid-key" \
+        timeout --foreground 600 "$box64" "$bin" -p "Reply OK" < /dev/null > "$tmp/p.out" 2>&1) || rc=$?
+    if [ "$rc" -ge 124 ] || grep -q 'panic:\|Segmentation fault\|free(): \|Aborted' "$tmp/p.out"; then
+        echo "  -p failed (exit $rc): $(tail -3 "$tmp/p.out")" >&2
+        rm -rf "$tmp"; return 1
+    fi
+    echo "  -p ok (exit $rc: $(head -1 "$tmp/p.out" | cut -c1-60))"
+    rm -rf "$tmp"
+}
+
+prune() {   # keep only current and previous
+    local cur prev f name
+    cur="$(version_of current)"; prev="$(version_of previous)"
+    for f in "$versions"/* "$versions"/.*.partial.*; do
+        [ -e "$f" ] || continue
+        name="$(basename "$f")"
+        [ "$name" = "$cur" ] || [ "$name" = "$prev" ] && continue
+        rm -f "$f"
+        case "$name" in .*) ;; *) drop_cache "$name"; echo "Removed old version $name" ;; esac
+    done
+}
+
+do_update() {
+    local target cur ver manifest checksum dest tmp progress
+    case "${1:-}" in -h|--help)
+        echo "usage: claude update [latest|stable|<version>]"; return 0 ;;
+    esac
+    target="${1:-${CLAUDE_BOX64_CHANNEL:-}}"
+    if [ -z "$target" ] && [ -f "$HOME/.claude/settings.json" ]; then
+        target="$(json_get '.autoUpdatesChannel' < "$HOME/.claude/settings.json" 2>/dev/null || true)"
+    fi
+    target="${target:-latest}"
+    [ -x "$box64" ] || die "missing executable: $box64"
+    mkdir -p "$versions"
+    exec 9> "$PREFIX/.update.lock"
+    flock -n 9 || die "another update is running"
+
+    cur="$(version_of current)"
+    echo "Current version: ${cur:-none}"
+    case "$target" in
+        latest|stable)
+            echo "Checking for updates to $target version..."
+            ver="$(curl -fsSL --max-time 30 "$base_url/$target")" || die "cannot fetch $target version"
+            ;;
+        *) ver="$target" ;;
+    esac
+    [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?$ ]] || die "bad version string: $ver"
+    if [ "$ver" = "$cur" ]; then
+        echo "Claude Code is up to date ($ver)"
+        return 0
+    fi
+
+    manifest="$(curl -fsSL --max-time 30 "$base_url/$ver/manifest.json")" || die "cannot fetch manifest for $ver"
+    checksum="$(printf '%s' "$manifest" | json_get '.platforms["linux-x64"].checksum')"
+    [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] || die "no linux-x64 checksum in manifest for $ver"
+
+    dest="$versions/$ver"
+    if [ -f "$dest" ] && [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$checksum" ]; then
+        echo "Using already downloaded $ver"
+    else
+        tmp="$versions/.$ver.partial.$$"
+        trap 'rm -f "$tmp"' EXIT
+        echo "Downloading $ver (linux-x64)..."
+        if [ -t 2 ]; then progress=--progress-bar; else progress=-sS; fi
+        curl -fL --max-time 1800 "$progress" -o "$tmp" "$base_url/$ver/linux-x64/claude" || die "download failed"
+        [ "$(sha256sum "$tmp" | cut -d' ' -f1)" = "$checksum" ] || die "checksum mismatch for $ver, discarded"
+        echo "Checksum verified"
+        chmod 755 "$tmp"
+        mv -f "$tmp" "$dest"
+        trap - EXIT
+    fi
+
+    if ! smoke_test "$dest" "$ver"; then
+        if [ "$ver" != "$(version_of previous)" ]; then rm -f "$dest"; fi
+        drop_cache "$ver"
+        die "$ver does not run correctly under this Box64; staying on ${cur:-none}"
+    fi
+
+    [ -n "$cur" ] && set_link previous "$cur"
+    set_link current "$ver"
+    prune
+    echo "Successfully updated from ${cur:-none} to version $ver"
+}
+
+do_rollback() {
+    local cur prev
+    exec 9> "$PREFIX/.update.lock"
+    flock -n 9 || die "an update is running"
+    cur="$(version_of current)"; prev="$(version_of previous)"
+    [ -n "$prev" ] && [ -x "$versions/$prev" ] || die "no previous version to roll back to"
+    set_link current "$prev"
+    set_link previous "$cur"
+    echo "Switched from $cur to $prev"
+}
+
+do_status() {
+    echo "box64:    $box64"
+    echo "current:  $(version_of current)"
+    echo "previous: $(version_of previous)"
+    echo "versions: $(ls "$versions" 2>/dev/null | tr '\n' ' ')"
+}
+
+case "${1:-}" in
+    update|upgrade) shift; do_update "$@"; exit $? ;;
+    install)
+        die "'install' does not work under Box64; use 'claude update [latest|stable|<version>]'" ;;
+    --box64-status) do_status; exit 0 ;;
+    --box64-rollback) do_rollback; exit $? ;;
+esac
+
+binary="${CLAUDE_BOX64_BIN:-$(current_binary)}"
+for f in "$box64" "$binary"; do
+    [ -n "$f" ] && [ -x "$f" ] || die "missing executable: ${f:-Claude binary (run 'claude update')}"
+done
+
+# Without an explicit Grep/Glob in --allowedTools, Claude Code drops its
+# Grep/Glob tools and shadows `grep`/`find` in the Bash tool with shell
+# functions that exec the x86-64 binary itself (as ugrep/bfs). That exec fails
+# on riscv64 (Exec format error), so every grep/find in Bash breaks. Listing
+# them on the command line (settings.json allow rules do not count) keeps the
+# Grep/Glob tools, which use the system rg when USE_BUILTIN_RIPGREP=0.
+# The `=` form keeps the variadic option from swallowing a following prompt.
+search_tools=(--allowedTools=Grep,Glob)
+case "${1:-}" in
+    agents|attach|auth|auto-mode|doctor|gateway|import|logs|mcp|plugin|plugins|\
+    purge|respawn|rm|setup-token|stop|kill|ultrareview|\
+    -v|--version|-h|--help)
+        search_tools=() ;;
+esac
+export USE_BUILTIN_RIPGREP="${USE_BUILTIN_RIPGREP:-0}"
+# Box64 uses the given path as the guest argv[0], and tools such as herdr identify
+# the agent by that basename; a versions/<version> path is not recognized. Keep
+# the same shape as a native install (claude -> version file). Box64 realpaths the
+# file, so comm, /proc/self/exe and the DynaCache key still follow the real name.
+if [ -z "${CLAUDE_BOX64_BIN:-}" ] && [ -L "$PREFIX/current" ]; then
+    [ -L "$PREFIX/claude" ] || ln -sfn current "$PREFIX/claude"
+    binary="$PREFIX/claude"
+fi
+exec "$box64" "$binary" "${search_tools[@]}" "$@"

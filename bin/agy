@@ -1,0 +1,206 @@
+#!/bin/bash
+# agy: run the official x86-64 Google Antigravity CLI (agy) under the patched Box64.
+# Launcher from ai-agent-riscv-port-collection; install.sh replaces it.
+#
+# Files in PREFIX (<install root>/share/agy-box64, found from this file):
+#   versions/<version>  official linux-x64 (glibc) binary, not changed
+#   current, previous   links into versions/
+#   agy                 link to current; the path given to Box64
+# Box64 is shared with claude: <install root>/share/claude-box64/box64.
+#
+# Commands (all other arguments go to agy):
+#   agy update
+#   agy --box64-status
+#   agy --box64-rollback
+# See README.md.
+set -eu
+
+[ "$(uname -m)" = riscv64 ] || { echo "agy: this only runs on riscv64, not $(uname -m)" >&2; exit 1; }
+share="$(dirname "$(dirname "$(readlink -f "$0")")")/share"
+PREFIX="$share/agy-box64"
+box64="$share/claude-box64/box64"
+versions="$PREFIX/versions"
+manifest_url="${AGY_BOX64_MANIFEST_URL:-https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json}"
+
+# agy replaces its own binary when it updates; the launcher does that instead.
+# agy honors only "true" here, not "1".
+export AGY_CLI_DISABLE_AUTO_UPDATE=true
+export BOX64_LOG="${BOX64_LOG:-0}"
+export BOX64_NOBANNER="${BOX64_NOBANNER:-1}"
+export BOX64_DYNACACHE_COMPRESS="${BOX64_DYNACACHE_COMPRESS:-0}"
+export BOX64_DYNAREC_FASTROUND="${BOX64_DYNAREC_FASTROUND:-0}"
+# Go package init functions are huge; with big blocks the dynarec spends
+# minutes translating them (--version: >300 s, 6 s without).
+export BOX64_DYNAREC_BIGBLOCK="${BOX64_DYNAREC_BIGBLOCK:-0}"
+# Go's async preemption (SIGURG) rewrites the signal context to inject a call.
+# Box64 only has a consistent guest state at instruction and block boundaries,
+# so the injected call corrupts registers. Programs that agy starts inherit
+# this, which also helps x86-64 Go programs it runs under Box64.
+case ",${GODEBUG:-}," in
+    *,asyncpreemptoff=*) ;;
+    *) export GODEBUG="${GODEBUG:+$GODEBUG,}asyncpreemptoff=1" ;;
+esac
+if [ -n "${AGY_BOX64_DYNACACHE_FOLDER:-}" ]; then
+    export BOX64_DYNACACHE_FOLDER="${AGY_BOX64_DYNACACHE_FOLDER%/}/"
+else
+    export BOX64_DYNACACHE_FOLDER="$HOME/.cache/box64/$(stat -L -c '%s-%Y' "$box64" 2>/dev/null || echo unknown)/"
+fi
+mkdir -p "$BOX64_DYNACACHE_FOLDER" 2>/dev/null || true
+if grep -qsx 'clear_proxy=1' "$share/claude-box64/config"; then
+    unset http_proxy https_proxy no_proxy all_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY
+fi
+
+die() { echo "agy: $*" >&2; exit 1; }
+
+json_get() {   # json_get <key> < flat json object
+    if command -v jq >/dev/null 2>&1; then
+        jq -r ".$1 // empty"
+    else
+        python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1]) or "")' "$1"
+    fi
+}
+
+version_of() { [ -L "$PREFIX/$1" ] && basename "$(readlink "$PREFIX/$1")" || true; }
+
+set_link() {   # set_link <name> <version>: atomic symlink switch
+    ln -sfn "versions/$2" "$PREFIX/.$1.tmp"
+    mv -Tf "$PREFIX/.$1.tmp" "$PREFIX/$1"
+}
+
+drop_cache() { rm -f "${BOX64_DYNACACHE_FOLDER%/}/$1"-*.box64; }
+
+smoke_test() {   # smoke_test <binary> <version>
+    local bin="$1" ver="$2" tmp out rc
+    tmp="$(mktemp -d)"
+    echo "Smoke test under Box64 (first run translates code, may take a minute)..."
+    out="$(cd "$tmp" && HOME="$tmp" timeout --foreground 600 "$box64" "$bin" --version 2>&1 </dev/null | grep -v '^\[.*BOX64')" || true
+    if [ "$out" != "$ver" ]; then
+        echo "  --version: unexpected output: $(printf '%s' "$out" | tail -3)" >&2
+        rm -rf "$tmp"; return 1
+    fi
+    echo "  --version ok"
+    if ! (cd "$tmp" && HOME="$tmp" timeout --foreground 600 "$box64" "$bin" --help </dev/null > "$tmp/help.out" 2>&1) \
+        || ! grep -q 'Available subcommands' "$tmp/help.out"; then
+        echo "  --help failed: $(tail -3 "$tmp/help.out")" >&2
+        rm -rf "$tmp"; return 1
+    fi
+    echo "  --help ok"
+    # Starts the language server, its threads and the Go runtime. Without a
+    # login, the expected result is exit 1, not a crash. With stdin on a pipe
+    # agy does not wait 60 s for a pasted login code.
+    rc=0
+    (cd "$tmp" && echo | HOME="$tmp" timeout --foreground 600 "$box64" "$bin" -p "Reply OK" \
+        > "$tmp/p.out" 2>&1) || rc=$?
+    if [ "$rc" != 1 ] || ! grep -q 'authentication required' "$tmp/p.out"; then
+        echo "  -p failed (exit $rc): $(tail -3 "$tmp/p.out")" >&2
+        rm -rf "$tmp"; return 1
+    fi
+    echo "  -p ok (exit 1: authentication required, as expected)"
+    rm -rf "$tmp"
+}
+
+prune() {   # keep only current and previous
+    local cur prev f name
+    cur="$(version_of current)"; prev="$(version_of previous)"
+    for f in "$versions"/* "$versions"/.*.partial.*; do
+        [ -e "$f" ] || continue
+        name="$(basename "$f")"
+        [ "$name" = "$cur" ] || [ "$name" = "$prev" ] && continue
+        rm -f "$f"
+        case "$name" in .*) ;; *) drop_cache "$name"; echo "Removed old version $name" ;; esac
+    done
+}
+
+do_update() {
+    local cur manifest ver url sha dest tmp
+    case "${1:-}" in
+        -h|--help) echo "usage: agy update"; return 0 ;;
+        ""|latest) ;;
+        *) die "only the latest version can be installed (the release server has no version list)" ;;
+    esac
+    [ -x "$box64" ] || die "missing executable: $box64 (run install.sh again)"
+    mkdir -p "$versions"
+    exec 9> "$PREFIX/.update.lock"
+    flock -n 9 || die "another update is running"
+
+    cur="$(version_of current)"
+    echo "Current version: ${cur:-none}"
+    echo "Checking for updates..."
+    manifest="$(curl -fsSL --max-time 30 "$manifest_url")" || die "cannot fetch the release manifest"
+    ver="$(printf '%s' "$manifest" | json_get version)"
+    url="$(printf '%s' "$manifest" | json_get url)"
+    sha="$(printf '%s' "$manifest" | json_get sha512)"
+    [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "bad version string: $ver"
+    [[ "$url" == https://* ]] && [[ "$sha" =~ ^[0-9a-f]{128}$ ]] || die "bad release manifest"
+    if [ "$ver" = "$cur" ]; then
+        echo "agy is up to date ($ver)"
+        return 0
+    fi
+
+    dest="$versions/$ver"
+    if [ -x "$dest" ]; then
+        echo "Using already downloaded $ver"
+    else
+        tmp="$versions/.$ver.partial.$$"
+        mkdir -p "$tmp"
+        trap 'rm -rf "$tmp"' EXIT
+        echo "Downloading $ver (linux-x64)..."
+        curl -fL --max-time 1800 "$([ -t 2 ] && echo --progress-bar || echo -sS)" -o "$tmp/cli.tar.gz" "$url" \
+            || die "download failed"
+        [ "$(sha512sum "$tmp/cli.tar.gz" | cut -d' ' -f1)" = "$sha" ] || die "checksum mismatch for $ver, discarded"
+        echo "Checksum verified"
+        tar -xzf "$tmp/cli.tar.gz" -C "$tmp" antigravity || die "no antigravity binary in the archive"
+        chmod 755 "$tmp/antigravity"
+        mv -f "$tmp/antigravity" "$dest"
+        rm -rf "$tmp"
+        trap - EXIT
+    fi
+
+    if ! smoke_test "$dest" "$ver"; then
+        [ "$ver" = "$(version_of previous)" ] || rm -f "$dest"
+        drop_cache "$ver"
+        die "$ver does not run correctly under this Box64; staying on ${cur:-none}"
+    fi
+
+    [ -n "$cur" ] && set_link previous "$cur"
+    set_link current "$ver"
+    prune
+    echo "Successfully updated from ${cur:-none} to version $ver"
+}
+
+do_rollback() {
+    local cur prev
+    exec 9> "$PREFIX/.update.lock"
+    flock -n 9 || die "an update is running"
+    cur="$(version_of current)"; prev="$(version_of previous)"
+    [ -n "$prev" ] && [ -x "$versions/$prev" ] || die "no previous version to roll back to"
+    set_link current "$prev"
+    set_link previous "$cur"
+    echo "Switched from $cur to $prev"
+}
+
+do_status() {
+    echo "box64:    $box64"
+    echo "current:  $(version_of current)"
+    echo "previous: $(version_of previous)"
+    echo "versions: $(ls "$versions" 2>/dev/null | tr '\n' ' ')"
+}
+
+case "${1:-}" in
+    update|upgrade) shift; do_update "$@"; exit $? ;;
+    install) die "'install' changes shell settings for the x86-64 file; install.sh already set things up" ;;
+    --box64-status) do_status; exit 0 ;;
+    --box64-rollback) do_rollback; exit $? ;;
+esac
+
+binary="${AGY_BOX64_BIN:-}"
+if [ -z "$binary" ]; then
+    [ -L "$PREFIX/current" ] || die "agy is not installed (run 'agy update')"
+    # Box64 uses this path as argv[0]; keep the name of a native install.
+    [ -L "$PREFIX/agy" ] || ln -sfn current "$PREFIX/agy"
+    binary="$PREFIX/agy"
+fi
+for f in "$box64" "$binary"; do
+    [ -x "$f" ] || die "missing executable: $f"
+done
+exec "$box64" "$binary" "$@"

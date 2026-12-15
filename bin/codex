@@ -1,0 +1,230 @@
+#!/bin/bash
+# codex: run the official x86-64 OpenAI Codex CLI under the patched Box64.
+# Launcher from ai-agent-riscv-port-collection; install.sh replaces it.
+#
+# Files in PREFIX (<install root>/share/codex-box64, found from this file):
+#   versions/<version>/ official @openai/codex linux-x64 npm package; only its
+#                       bundled x86-64 rg is replaced by a link to the system rg
+#   current, previous   links into versions/
+#   codex               link to the current binary; the path given to Box64
+# Box64 is shared with claude: <install root>/share/claude-box64/box64.
+#
+# Commands (all other arguments go to Codex):
+#   codex update [latest|<version>]
+#   codex --box64-status
+#   codex --box64-rollback
+# See README.md.
+set -eu
+
+[ "$(uname -m)" = riscv64 ] || { echo "codex: this only runs on riscv64, not $(uname -m)" >&2; exit 1; }
+share="$(dirname "$(dirname "$(readlink -f "$0")")")/share"
+PREFIX="$share/codex-box64"
+box64="$share/claude-box64/box64"
+versions="$PREFIX/versions"
+registry="${CODEX_BOX64_REGISTRY:-https://registry.npmjs.org}"
+triple=x86_64-unknown-linux-musl
+
+export BOX64_LOG="${BOX64_LOG:-0}"
+export BOX64_NOBANNER="${BOX64_NOBANNER:-1}"
+export BOX64_DYNACACHE_COMPRESS="${BOX64_DYNACACHE_COMPRESS:-0}"
+# Precise float -> int conversion, as for Claude Code.
+export BOX64_DYNAREC_FASTROUND="${BOX64_DYNAREC_FASTROUND:-0}"
+# Keep x86 store order (scalar and SIMD): tokio publishes queue slots with plain
+# stores, and a reordered pair panics with "assertion failed: next.is_notified()".
+export BOX64_DYNAREC_STRONGMEM="${BOX64_DYNAREC_STRONGMEM:-2}"
+# One cache folder per Box64 build (the cache key does not include the build).
+if [ -n "${CODEX_BOX64_DYNACACHE_FOLDER:-}" ]; then
+    export BOX64_DYNACACHE_FOLDER="${CODEX_BOX64_DYNACACHE_FOLDER%/}/"
+else
+    export BOX64_DYNACACHE_FOLDER="$HOME/.cache/box64/$(stat -L -c '%s-%Y' "$box64" 2>/dev/null || echo unknown)/"
+fi
+mkdir -p "$BOX64_DYNACACHE_FOLDER" 2>/dev/null || true
+if grep -qsx 'clear_proxy=1' "$share/claude-box64/config"; then
+    unset http_proxy https_proxy no_proxy all_proxy HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY
+fi
+
+die() { echo "codex: $*" >&2; exit 1; }
+
+json_get() {   # json_get <jq-path> < json
+    if command -v jq >/dev/null 2>&1; then
+        jq -r "$1 // empty"
+    else
+        python3 -c 'import json,sys
+v = json.load(sys.stdin)
+for k in [p for p in sys.argv[1].split(".") if p]:
+    v = v.get(k) if isinstance(v, dict) else None
+print("" if v is None else v)' "$1"
+    fi
+}
+
+version_of() { [ -L "$PREFIX/$1" ] && basename "$(readlink "$PREFIX/$1")" || true; }
+binary_of() { echo "$versions/$1/vendor/$triple/bin/codex"; }
+
+set_link() {   # set_link <name> <version>: atomic symlink switch
+    ln -sfn "versions/$2" "$PREFIX/.$1.tmp"
+    mv -Tf "$PREFIX/.$1.tmp" "$PREFIX/$1"
+}
+
+drop_cache() { rm -f "${BOX64_DYNACACHE_FOLDER%/}/codex-"*.box64; }
+
+# Codex refuses to make its helper links under /tmp, so test in PREFIX.
+smoke_test() {   # smoke_test <binary> <version>
+    local bin="$1" ver="$2" tmp out rc
+    tmp="$(mktemp -d "$PREFIX/.smoke.XXXXXX")"
+    echo "Smoke test under Box64 (first run translates code, may take a minute)..."
+    out="$(cd "$tmp" && HOME="$tmp" timeout --foreground 600 "$box64" "$bin" --version 2>&1 </dev/null)" || true
+    if [ "$out" != "codex-cli $ver" ]; then
+        echo "  --version: unexpected output: $(printf '%s' "$out" | tail -3)" >&2
+        rm -rf "$tmp"; return 1
+    fi
+    echo "  --version ok"
+    if ! (cd "$tmp" && HOME="$tmp" timeout --foreground 600 "$box64" "$bin" --help </dev/null > "$tmp/help.out" 2>&1); then
+        echo "  --help failed: $(tail -3 "$tmp/help.out")" >&2
+        rm -rf "$tmp"; return 1
+    fi
+    echo "  --help ok"
+    # Threads, signals, TLS and the network. With a dummy key the expected
+    # result is a 401 error and exit 1, not a crash.
+    rc=0
+    (cd "$tmp" && HOME="$tmp" CODEX_API_KEY="sk-codex-box64-smoke-test-invalid-key" \
+        timeout --foreground 600 "$box64" "$bin" exec --skip-git-repo-check \
+        -c check_for_update_on_startup=false "Reply OK" < /dev/null > "$tmp/exec.out" 2>&1) || rc=$?
+    if [ "$rc" != 1 ] || ! grep -q '401 Unauthorized' "$tmp/exec.out"; then
+        echo "  exec failed (exit $rc): $(tail -3 "$tmp/exec.out")" >&2
+        rm -rf "$tmp"; return 1
+    fi
+    echo "  exec ok (exit 1: 401 Unauthorized, as expected)"
+    rm -rf "$tmp"
+}
+
+prune() {   # keep only current and previous
+    local cur prev f name
+    cur="$(version_of current)"; prev="$(version_of previous)"
+    for f in "$versions"/* "$versions"/.*.partial.*; do
+        [ -e "$f" ] || continue
+        name="$(basename "$f")"
+        [ "$name" = "$cur" ] || [ "$name" = "$prev" ] && continue
+        rm -rf "$f"
+        case "$name" in .*) ;; *) echo "Removed old version $name" ;; esac
+    done
+}
+
+do_update() {
+    local target cur ver meta url integrity want got dest tmp
+    case "${1:-}" in -h|--help)
+        echo "usage: codex update [latest|<version>]"; return 0 ;;
+    esac
+    target="${1:-latest}"
+    [ -x "$box64" ] || die "missing executable: $box64 (run install.sh again)"
+    mkdir -p "$versions"
+    exec 9> "$PREFIX/.update.lock"
+    flock -n 9 || die "another update is running"
+
+    cur="$(version_of current)"
+    echo "Current version: ${cur:-none}"
+    if [ "$target" = latest ]; then
+        echo "Checking for updates..."
+        ver="$(curl -fsSL --max-time 30 "$registry/@openai/codex/latest" | json_get .version)" \
+            || die "cannot fetch the latest version"
+    else
+        ver="$target"
+    fi
+    [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "bad version string: $ver"
+    if [ "$ver" = "$cur" ]; then
+        echo "Codex is up to date ($ver)"
+        return 0
+    fi
+
+    meta="$(curl -fsSL --max-time 30 "$registry/@openai/codex/$ver-linux-x64")" \
+        || die "no linux-x64 package for $ver"
+    url="$(printf '%s' "$meta" | json_get .dist.tarball)"
+    integrity="$(printf '%s' "$meta" | json_get .dist.integrity)"
+    [[ "$url" == https://* ]] && [[ "$integrity" == sha512-* ]] || die "bad package metadata for $ver"
+    want="$(printf '%s' "${integrity#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')"
+
+    dest="$versions/$ver"
+    if [ -x "$(binary_of "$ver")" ]; then
+        echo "Using already downloaded $ver"
+    else
+        tmp="$versions/.$ver.partial.$$"
+        trap 'rm -rf "$tmp" "$tmp.tgz"' EXIT
+        echo "Downloading $ver (linux-x64)..."
+        curl -fL --max-time 1800 "$([ -t 2 ] && echo --progress-bar || echo -sS)" -o "$tmp.tgz" "$url" \
+            || die "download failed"
+        got="$(sha512sum "$tmp.tgz" | cut -d' ' -f1)"
+        [ "$got" = "$want" ] || die "checksum mismatch for $ver, discarded"
+        echo "Checksum verified"
+        mkdir -p "$tmp"
+        tar -xzf "$tmp.tgz" -C "$tmp" --strip-components=1 package
+        rm -f "$tmp.tgz"
+        [ -x "$tmp/vendor/$triple/bin/codex" ] || die "no $triple binary in the package"
+        # Codex puts codex-path/ first in PATH for its shell commands. Its rg is
+        # x86-64, which a native shell can only run through binfmt_misc (if at
+        # all), so use the system rg there.
+        if [ -e "$tmp/vendor/$triple/codex-path/rg" ] && command -v rg >/dev/null; then
+            ln -sfn "$(command -v rg)" "$tmp/vendor/$triple/codex-path/rg"
+        fi
+        mv -T "$tmp" "$dest"
+        trap - EXIT
+    fi
+
+    if ! smoke_test "$(binary_of "$ver")" "$ver"; then
+        [ "$ver" = "$(version_of previous)" ] || rm -rf "$dest"
+        drop_cache
+        die "$ver does not run correctly under this Box64; staying on ${cur:-none}"
+    fi
+
+    [ -n "$cur" ] && set_link previous "$cur"
+    set_link current "$ver"
+    ln -sfn "current/vendor/$triple/bin/codex" "$PREFIX/codex"
+    prune
+    echo "Successfully updated from ${cur:-none} to version $ver"
+}
+
+do_rollback() {
+    local cur prev
+    exec 9> "$PREFIX/.update.lock"
+    flock -n 9 || die "an update is running"
+    cur="$(version_of current)"; prev="$(version_of previous)"
+    [ -n "$prev" ] && [ -x "$(binary_of "$prev")" ] || die "no previous version to roll back to"
+    set_link current "$prev"
+    set_link previous "$cur"
+    echo "Switched from $cur to $prev"
+}
+
+do_status() {
+    echo "box64:    $box64"
+    echo "current:  $(version_of current)"
+    echo "previous: $(version_of previous)"
+    echo "versions: $(ls "$versions" 2>/dev/null | tr '\n' ' ')"
+}
+
+case "${1:-}" in
+    update|upgrade) shift; do_update "$@"; exit $? ;;
+    --box64-status) do_status; exit 0 ;;
+    --box64-rollback) do_rollback; exit $? ;;
+esac
+
+binary="${CODEX_BOX64_BIN:-}"
+if [ -z "$binary" ]; then
+    [ -L "$PREFIX/current" ] || die "Codex is not installed (run 'codex update')"
+    [ -L "$PREFIX/codex" ] || ln -sfn "current/vendor/$triple/bin/codex" "$PREFIX/codex"
+    # Box64 uses this path as argv[0]; tools such as herdr look for "codex".
+    binary="$PREFIX/codex"
+fi
+for f in "$box64" "$binary"; do
+    [ -x "$f" ] || die "missing executable: $f"
+done
+
+# Codex's Linux sandbox (codex-linux-sandbox, bwrap, seccomp and Landlock) is
+# x86-64 code that filters x86-64 syscall numbers; the kernel here sees RISC-V
+# ones. Run commands without it unless the command line picks a sandbox mode.
+opts=(-c check_for_update_on_startup=false)
+sandbox=1
+for a in "$@"; do
+    case "$a" in
+        -s|--sandbox|--sandbox=*|-s*|--full-auto|--dangerously-bypass-approvals-and-sandbox|--yolo) sandbox=0 ;;
+    esac
+done
+[ "$sandbox" = 1 ] && opts+=(-c 'sandbox_mode="danger-full-access"')
+exec "$box64" "$binary" "${opts[@]}" "$@"
