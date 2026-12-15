@@ -226,7 +226,9 @@ Set these in your environment. To change the proxy choice, run the installer wit
 
 ## Limits
 
-- Tested only on SpacemiT X100 cores (K3, Bianbu 4.0, VLEN 256 and 1024).
+- Tested on SpacemiT K3 (X100 cores, Bianbu 4.0, VLEN 256 and 1024) with the `rva23` build, and SpacemiT K1 (X60
+  cores, Debian 13) with the `rv64gc` build. The K1 traps on misaligned vector accesses, so Box64 does not use the
+  vector extension there, which makes it slower.
 - Background sessions (`claude --bg`) are not tested.
 - Codex runs commands without its sandbox (see above).
 - Codex voice input is not supported: it needs x86 GStreamer libraries.
