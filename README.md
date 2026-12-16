@@ -1,64 +1,30 @@
 # ai-agent-riscv-port-collection
 
-Run Claude Code, OpenAI Codex CLI and Google Antigravity CLI (`agy`) on RISC-V Linux.
+[中文版](README.zh-TW.md)
 
-These tools have no RISC-V build. This repo runs their official x86-64 builds with
-[Box64](https://github.com/ptitSeb/box64), which runs x86-64 programs on RISC-V. It needs a patched Box64, from
+Run Claude Code, OpenAI Codex CLI and Google Antigravity CLI (`agy`) on your RISC-V board!
+
+These tools have no RISC-V build, but we have the amazing [Box64](https://github.com/ptitSeb/box64)! It runs x86
+programs fast on other architectures.
+
+In testing we found that they need some extra changes to run correctly, so this repo uses a patched Box64, from
 the `kito-dev` branch of [kito-cheng/box64](https://github.com/kito-cheng/box64/tree/kito-dev). The installer
 downloads a prebuilt copy of it, or builds it from source.
 
-You do not need x86 builds of the tools, QEMU or x86 libraries.
-
-## What you need
-
-- riscv64 Linux with glibc. The prebuilt Box64 comes in two builds, and the installer picks one:
-
-  | Build    | For                                         | Needs           |
-  |----------|---------------------------------------------|-----------------|
-  | `rva23`  | RVA23 CPUs, such as the SpacemiT K3         | glibc 2.38      |
-  | `rv64gc` | Other RISC-V CPUs, such as the SpacemiT K1  | glibc 2.38      |
-
-  With an older glibc, use `--build-box64`.
-- 2 GB of free disk for Claude Code, plus 1 GB each for Codex and agy
-- These packages (Debian or Ubuntu names):
-
-```sh
-sudo apt install curl ripgrep util-linux python3
-```
-
-`jq` can replace `python3`. To build Box64 from source, you also need:
-
-```sh
-sudo apt install git cmake make gcc binutils
-```
-
-## Install
+Install with one command:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh | bash
 ```
 
-To pass options, add `-s --` and the options:
+It installs Claude Code, Codex and agy by default. To install only some of them, use `--agents`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh \
-    | bash -s -- --agents claude,codex
+    | bash -s -- --agents codex
 ```
 
-From a clone of this repo, run `./install.sh` with the same options.
-
-The script does these steps:
-
-1. Downloads the prebuilt Box64 for your CPU and checks its checksum. With `--build-box64`, it builds Box64
-   instead, which takes about 20 minutes on 8 cores.
-2. Copies Box64 to `~/.local/share/claude-box64/`. All launchers use this copy.
-3. Copies the launchers to `~/.local/bin/`: `claude`, `codex` and `agy`.
-4. Downloads each tool from its official source and checks its checksum.
-5. Tests that each tool runs.
-
-It saves the `--agents` list and the proxy choice, so a later run updates the same tools.
-
-Options:
+All options:
 
 | Option             | Use                                                                                      |
 |--------------------|------------------------------------------------------------------------------------------|
@@ -102,15 +68,6 @@ Use the same `--prefix` each time you run `install.sh` or `uninstall.sh`.
 All machines share `~/.claude`, `~/.claude.json`, `~/.codex` and `~/.gemini`, so you log in once. RISC-V
 machines with different CPU features (such as VLEN) do not load each other's saved translations. This is safe,
 but a machine may need to translate again.
-
-## First run
-
-```sh
-claude      # or: codex, agy
-```
-
-Log in when it asks. The first run is slow because Box64 must translate the code. It saves the result, so later
-runs are faster.
 
 ## Commands
 
@@ -213,7 +170,7 @@ Set these in your environment. To change the proxy choice, run the installer wit
 
 | Problem                                                     | Fix                                                    |
 |-------------------------------------------------------------|--------------------------------------------------------|
-| `missing tool: ...`                                         | Install the packages above                             |
+| `missing tool: ...`                                         | Install curl, ripgrep, util-linux and python3          |
 | `... does not run on this machine`                          | Your glibc is too old for the prebuilt Box64. Use      |
 |                                                             | `--build-box64`                                        |
 | `Exec format error` from `grep`, `find` or `rg`             | Start the tool with this launcher, not the x86 file. A |
@@ -237,16 +194,3 @@ Set these in your environment. To change the proxy choice, run the installer wit
   pull requests, and these patches were written with AI.
 - The tools are not part of this repo. The installer downloads them from Anthropic, npm (OpenAI) and Google.
 
-## Making a Box64 release
-
-The prebuilt Box64 is a release of [kito-cheng/box64](https://github.com/kito-cheng/box64/releases). Build the
-`rva23` archive on an RVA23 machine with GCC 15, and the `rv64gc` archive on a machine with the oldest glibc you
-want to support:
-
-```sh
-scripts/build-box64.sh --rva23 --package box64-riscv64-rva23.tar.gz
-scripts/build-box64.sh --package box64-riscv64-rv64gc.tar.gz
-```
-
-Test them, then upload both archives and their `.sha256` files to a new release and mark it as the latest.
-`install.sh` always takes the latest release.
