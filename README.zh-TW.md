@@ -169,6 +169,7 @@ curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/uninst
 |-------------------------------------------------|------------------------------------------------------------|
 | `MISSING  Packages: ...`                        | 照安裝程式的提示用 apt 安裝                                |
 | `... does not run on this machine`              | 你的 glibc 對預先建置的 Box64 來說太舊。用 `--build-box64` |
+| `Box64 needs a Linux distribution with glibc`   | 請改用 glibc 的發行版，不能用 Alpine                       |
 | `grep`、`find` 或 `rg` 出現 `Exec format error` | 用這個啟動器啟動工具，不要直接執行 x86 檔案。也可能是      |
 |                                                 | 新版本改了運作方式；請 rollback                            |
 | 檔案「不是 UTF-8」，或 `~/.claude.json`「損壞」 | 你的 Box64 太舊。重新執行安裝程式                          |

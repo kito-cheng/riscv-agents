@@ -176,6 +176,7 @@ Set these in your environment. To change the proxy choice, run the installer wit
 | `MISSING  Packages: ...`                                    | Install them with apt, as the installer suggests       |
 | `... does not run on this machine`                          | Your glibc is too old for the prebuilt Box64. Use      |
 |                                                             | `--build-box64`                                        |
+| `Box64 needs a Linux distribution with glibc`               | Use a glibc distribution, not Alpine                   |
 | `Exec format error` from `grep`, `find` or `rg`             | Start the tool with this launcher, not the x86 file. A |
 |                                                             | new version may also have changed how it works; roll   |
 |                                                             | back                                                   |

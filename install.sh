@@ -25,7 +25,7 @@ main() {
     local release_url="${BOX64_RELEASE_URL:-https://github.com/kito-cheng/box64/releases/latest/download}"
     local asset
     local root="$HOME/.local" agents="" build=0 proxy="" force=0 claude_ver="" yes=0
-    local src prefix bin config a
+    local src prefix bin config a glibc
 
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -48,6 +48,8 @@ main() {
 
     [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = riscv64 ] \
         || die "this needs riscv64 Linux, not $(uname -s) $(uname -m)"
+    glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p' || true)"
+    [ -n "$glibc" ] || die "Box64 needs a Linux distribution with glibc; musl based ones such as Alpine do not work"
     if [ "$yes" = 0 ] && [ -t 1 ] && ( : <>/dev/tty ) 2>/dev/null; then interactive=1; fi
 
     root="$(realpath -m "$root")"
@@ -206,12 +208,11 @@ choose_agents() {   # choose_agents <default list> <root>: print the agents pick
     echo "${list#,}"
 }
 
-# Check what the install needs, say what is missing and how to fix it. Uses main's agents, build, root and asset.
+# Check what the install needs, say what is missing and how to fix it. Uses main's agents, build, root, glibc
+# and asset.
 check_requirements() {
-    local a pkgs="" glibc need=256 free dir answer
+    local a pkgs="" need=256 free dir answer
     echo "== Check requirements"
-    glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p')"
-    [ -n "$glibc" ] || die "this needs a glibc based Linux"
     if [ "$build" = 0 ] && ! version_ge "$glibc" 2.38; then
         echo "  PROBLEM  glibc $glibc: the prebuilt Box64 needs glibc 2.38 or later"
         if [ "$interactive" = 1 ] && ask "Build Box64 from source instead (about 20 minutes)? [Y/n]" y; then
