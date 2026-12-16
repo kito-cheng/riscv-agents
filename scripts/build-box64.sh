@@ -57,6 +57,16 @@ cmake -S "$src" -B "$src/$build" -DRV64=1 -DRV64_DYNAREC=ON -DRV64_MARCH="$march
 cmake --build "$src/$build" -j "$jobs" --target box64
 echo "Built $src/$build/box64 (${commit:0:12}, -march=$march)"
 
+# The ELF arch attribute merges every linked object, including crt files and libgcc. A toolchain built for a
+# larger ISA (such as Bianbu's, with zvl256b) makes the result claim more than RVA23, so refuse it.
+attr="$(readelf -A "$src/$build/box64" | sed -n 's/.*Tag_RISCV_arch: "\(.*\)"/\1/p')"
+if [ "$build" = build-rva23 ]; then
+    case "_${attr}_" in
+        *_zvl256b*|*_zvl512b*|*_zvl1024b*)
+            die "the result needs more than VLEN 128 ($attr); use a toolchain built for rva23u64, such as Ubuntu's" ;;
+    esac
+fi
+
 if [ -n "$package" ]; then
     stage="$(mktemp -d)"
     trap 'rm -rf "$stage"' EXIT
@@ -68,6 +78,7 @@ repo:     $repo
 branch:   $branch
 commit:   $commit
 march:    $march
+arch:     $attr
 compiler: $(cc --version | head -1)
 glibc:    $(ldd --version | head -1)
 EOF
