@@ -74,7 +74,7 @@ main() {
     check_requirements
     if [ "$interactive" = 1 ]; then
         echo
-        echo "Install into $root:"
+        echo "Install into $(tilde "$root"):"
         if [ "$build" = 1 ]; then
             echo "  Box64   build from source (about 20 minutes on 8 cores)"
         else
@@ -146,7 +146,7 @@ main() {
     done
     case ":$PATH:" in
         *":$bin:"*) ;;
-        *) echo "NOTE: add this to your shell startup file: export PATH=\"$bin:\$PATH\"" ;;
+        *) echo "NOTE: add this to your shell startup file: export PATH=\"$(tilde "$bin" '$HOME'):\$PATH\"" ;;
     esac
     [ -z "$failed" ] || die "not installed:$failed (see the messages above)"
 }
@@ -235,7 +235,8 @@ check_requirements() {
 
     while :; do
         pkgs=""
-        for a in curl:curl tar:tar sha256sum:coreutils sha512sum:coreutils flock:util-linux rg:ripgrep \
+        for a in curl:curl tar:tar sha256sum:coreutils sha512sum:coreutils flock:util-linux setsid:util-linux \
+                 rg:ripgrep \
                  cmp:diffutils; do
             command -v "${a%%:*}" >/dev/null || pkgs="$pkgs ${a#*:}"
         done
@@ -271,15 +272,22 @@ check_requirements() {
     while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
     free="$(df -Pk "$dir" | awk 'NR == 2 { print int($4 / 1024) }')"
     if [ "$free" -ge "$need" ]; then
-        echo "  OK       Disk: $(mb "$free") free in $dir, needs about $(mb "$need")"
+        echo "  OK       Disk: $(mb "$free") free in $(tilde "$dir"), needs about $(mb "$need")"
     else
-        echo "  WARNING  Disk: $(mb "$free") free in $dir, needs about $(mb "$need")"
+        echo "  WARNING  Disk: $(mb "$free") free in $(tilde "$dir"), needs about $(mb "$need")"
         if [ "$interactive" = 1 ]; then
             ask "Continue anyway? [y/N]" n || die "cancelled"
         fi
     fi
 }
 
+tilde() {   # tilde <path> [home]: show a path under $HOME as ~/..., or as [home]/... when given
+    case "$1" in
+        "$HOME") echo "${2:-~}" ;;
+        "$HOME"/*) echo "${2:-~}/${1#"$HOME"/}" ;;
+        *) echo "$1" ;;
+    esac
+}
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
 mb() { if [ "$1" -ge 1024 ]; then awk -v m="$1" 'BEGIN { printf "%.1f GB", m / 1024 }'; else echo "$1 MB"; fi; }
 
@@ -320,17 +328,17 @@ put_launcher() {   # put_launcher <name> <file> <bin dir> <force>
         if ! is_ours "$dest"; then
             if [ "$force" != 1 ] && { [ "$interactive" = 0 ] \
                     || ! ask "$dest is not from this installer. Replace it (the old file is kept)? [y/N]" n; }; then
-                echo "NOTE: $dest is not from this installer, so it was not changed. Run again with --force."
+                echo "NOTE: $(tilde "$dest") is not from this installer, so it was not changed. Run again with --force."
                 return 0
             fi
             old="$dest.bak.$(date +%Y%m%d%H%M%S)"
             mv "$dest" "$old"
-            echo "Moved the old $name to $old"
+            echo "Moved the old $name to $(tilde "$old")"
         fi
     fi
     install -m 755 "$file" "$bin/.$name.new"
     mv -f "$bin/.$name.new" "$dest"
-    echo "Installed $dest"
+    echo "Installed $(tilde "$dest")"
 }
 
 main "$@"

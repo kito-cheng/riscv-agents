@@ -86,10 +86,10 @@ smoke_test() {   # smoke_test <binary> <version>
     fi
     echo "  --help ok"
     # Starts the language server, its threads and the Go runtime. Without a
-    # login, the expected result is exit 1, not a crash. With stdin on a pipe
-    # agy does not wait 60 s for a pasted login code.
+    # login, the expected result is exit 1, not a crash. Without a terminal
+    # agy does not wait for a pasted login code, so setsid drops it.
     rc=0
-    (cd "$tmp" && echo | HOME="$tmp" timeout --foreground 600 "$box64" "$bin" -p "Reply OK" \
+    (cd "$tmp" && echo | HOME="$tmp" setsid -w timeout 600 "$box64" "$bin" -p "Reply OK" \
         > "$tmp/p.out" 2>&1) || rc=$?
     if [ "$rc" != 1 ] || ! grep -q 'authentication required' "$tmp/p.out"; then
         echo "  -p failed (exit $rc): $(tail -3 "$tmp/p.out")" >&2
