@@ -17,7 +17,9 @@ Install with one command:
 curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh | bash
 ```
 
-It installs Claude Code, Codex and agy by default. To install only some of them, use `--agents`:
+On a terminal, the installer asks which tools to install, checks what your system needs and tells you what is
+missing, then asks before it starts. It installs Claude Code, Codex and agy by default. To pick tools without the
+questions, use `--agents`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh \
@@ -36,6 +38,7 @@ All options:
 | `--force`          | Replace a `claude`, `codex` or `agy` command that is not from this installer. The old    |
 |                    | file becomes `<name>.bak.<time>`                                                         |
 | `--claude VERSION` | Install this Claude Code version: `latest`, `stable` or a version such as `2.1.346`      |
+| `-y`, `--yes`      | Ask no questions. This is also what happens when there is no terminal                    |
 
 Without `--force`, the script does not change a `claude`, `codex` or `agy` that is already there, and it does not
 install that tool.
@@ -170,7 +173,7 @@ Set these in your environment. To change the proxy choice, run the installer wit
 
 | Problem                                                     | Fix                                                    |
 |-------------------------------------------------------------|--------------------------------------------------------|
-| `missing tool: ...`                                         | Install curl, ripgrep, util-linux and python3          |
+| `MISSING  Packages: ...`                                    | Install them with apt, as the installer suggests       |
 | `... does not run on this machine`                          | Your glibc is too old for the prebuilt Box64. Use      |
 |                                                             | `--build-box64`                                        |
 | `Exec format error` from `grep`, `find` or `rg`             | Start the tool with this launcher, not the x86 file. A |

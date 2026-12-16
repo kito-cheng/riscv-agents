@@ -11,13 +11,13 @@
 ([kito-cheng/box64](https://github.com/kito-cheng/box64/tree/kito-dev)) 的 `kito-dev` 分支。
 安裝程式會下載預先建置好的版本，或從原始碼建置。
 
-只要透過以下指令安裝!
+只要透過以下指令安裝! 安裝程式會檢查你的系統缺少什麼，並告訴你怎麼補上。
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh | bash
 ```
 
-預設會安裝 claude, codex 以及 agy, 但如果你只想安裝其中一個, 可以透過 `--agents` 選擇：
+預設會安裝 claude, codex 以及 agy, 但如果你只想安裝其中一個, 可以在安裝過程中選擇，或是透過 `--agents` 指定：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh \
@@ -36,6 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-coll
 | `--force`          | 取代不是這個安裝程式裝的 `claude`、`codex` 或 `agy` 指令。舊檔案會改名為  |
 |                    | `<name>.bak.<time>`                                                       |
 | `--claude VERSION` | 安裝這個 Claude Code 版本：`latest`、`stable` 或像 `2.1.346` 這樣的版本號 |
+| `-y`, `--yes`      | 不問任何問題。沒有終端機時也是這樣                                        |
 
 沒有 `--force` 時，腳本不會動到已經存在的 `claude`、`codex` 或 `agy`，也不會安裝那個工具。
 
@@ -166,7 +167,7 @@ curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-coll
 
 | 問題                                            | 解法                                                       |
 |-------------------------------------------------|------------------------------------------------------------|
-| `missing tool: ...`                             | 安裝 curl、ripgrep、util-linux 和 python3                  |
+| `MISSING  Packages: ...`                        | 照安裝程式的提示用 apt 安裝                                |
 | `... does not run on this machine`              | 你的 glibc 對預先建置的 Box64 來說太舊。用 `--build-box64` |
 | `grep`、`find` 或 `rg` 出現 `Exec format error` | 用這個啟動器啟動工具，不要直接執行 x86 檔案。也可能是      |
 |                                                 | 新版本改了運作方式；請 rollback                            |

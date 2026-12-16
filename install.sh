@@ -10,18 +10,21 @@
 #   --keep-proxy        keep proxy settings (the default)
 #   --force             replace a claude, codex or agy command that is not from this installer
 #   --claude VERSION    Claude Code version: latest, stable or a version such as 2.1.346
+#   -y, --yes           ask no questions (also when no terminal is available)
+# On a terminal it asks which agents to install, checks what it needs and asks before it starts.
 # Run it again to update Box64 and the launchers. Use `<agent> update` to update an agent.
 set -eu
 
 self="${BASH_SOURCE[0]:-}"
 tmp=""
+interactive=0
 
 main() {
     local repo_url="${AGENT_RISCV_REPO:-https://github.com/kito-cheng/ai-agent-riscv-port-collection}"
     local repo_ref="${AGENT_RISCV_REF:-refs/heads/main}"
     local release_url="${BOX64_RELEASE_URL:-https://github.com/kito-cheng/box64/releases/latest/download}"
     local asset
-    local root="$HOME/.local" agents="" build=0 proxy="" force=0 claude_ver=""
+    local root="$HOME/.local" agents="" build=0 proxy="" force=0 claude_ver="" yes=0
     local src prefix bin config a
 
     while [ $# -gt 0 ]; do
@@ -36,17 +39,16 @@ main() {
             --force) force=1 ;;
             --claude) [ $# -ge 2 ] || die "--claude needs a version"; claude_ver="$2"; shift ;;
             --claude=*) claude_ver="${1#--claude=}" ;;
+            -y|--yes) yes=1 ;;
             -h|--help) usage; return 0 ;;
             *) die "unknown option: $1 (see --help)" ;;
         esac
         shift
     done
 
-    [ "$(uname -m)" = riscv64 ] || die "this needs riscv64 Linux, not $(uname -m)"
-    for a in curl tar sha256sum sha512sum flock rg; do
-        command -v "$a" >/dev/null || die "missing tool: $a (see README.md)"
-    done
-    command -v jq >/dev/null || command -v python3 >/dev/null || die "missing tool: jq or python3"
+    [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = riscv64 ] \
+        || die "this needs riscv64 Linux, not $(uname -s) $(uname -m)"
+    if [ "$yes" = 0 ] && [ -t 1 ] && ( : <>/dev/tty ) 2>/dev/null; then interactive=1; fi
 
     root="$(realpath -m "$root")"
     prefix="$root/share/claude-box64"
@@ -58,10 +60,27 @@ main() {
     if [ -z "$agents" ]; then
         agents="$(sed -n 's/^agents=//p' "$config" 2>/dev/null || true)"
         agents="${agents:-claude,codex,agy}"
+        if [ "$interactive" = 1 ]; then
+            agents="$(choose_agents "$agents" "$root")" || die "cancelled"
+        fi
     fi
     for a in ${agents//,/ }; do
         case "$a" in claude|codex|agy) ;; *) die "unknown agent: $a (choose from claude,codex,agy)" ;; esac
     done
+
+    asset=""
+    check_requirements
+    if [ "$interactive" = 1 ]; then
+        echo
+        echo "Install into $root:"
+        if [ "$build" = 1 ]; then
+            echo "  Box64   build from source (about 20 minutes on 8 cores)"
+        else
+            echo "  Box64   prebuilt ${asset%.tar.gz}"
+        fi
+        echo "  Agents  ${agents//,/, }"
+        ask "Continue? [Y/n]" y || die "cancelled"
+    fi
 
     # The launchers come from this checkout, or from the repo archive when piped from curl.
     if [ -n "$self" ] && [ -f "$self" ] && [ -f "$(dirname "$self")/bin/claude" ]; then
@@ -80,7 +99,6 @@ main() {
         "$src/scripts/build-box64.sh"
         put_box64 "${XDG_CACHE_HOME:-$HOME/.cache}/ai-agent-riscv/box64-src/build/box64" "$prefix"
     else
-        if is_rva23; then asset=box64-riscv64-rva23.tar.gz; else asset=box64-riscv64-rv64gc.tar.gz; fi
         curl -fL --max-time 600 "$(progress)" -o "$tmp/$asset" "$release_url/$asset" \
             || die "cannot download $release_url/$asset"
         curl -fsSL --max-time 60 -o "$tmp/$asset.sha256" "$release_url/$asset.sha256" \
@@ -131,7 +149,7 @@ main() {
     [ -z "$failed" ] || die "not installed:$failed (see the messages above)"
 }
 
-usage() { sed -n 2,13p "$self" 2>/dev/null | cut -c3- || echo "see README.md"; }
+usage() { sed -n 2,15p "$self" 2>/dev/null | cut -c3- || echo "see README.md"; }
 die() { echo "install: $*" >&2; exit 1; }
 want() { case ",$2," in *",$1,"*) return 0 ;; esac; return 1; }
 progress() { if [ -t 2 ]; then echo --progress-bar; else echo -sS; fi; }
@@ -139,7 +157,132 @@ is_ours() { grep -qs '^# Launcher from ai-agent-riscv-port-collection' "$1"; }
 # Launchers from the earlier claude-box64 installer, which named them <agent>-box64.
 is_old() { grep -qs "^# $2-box64: run the official" "$1"; }
 
-# The RVA23 build needs these extensions of its -march that Linux reports; other machines get the rv64gc build.
+ask() {   # ask <question> <default y|n>: a yes or no answer from the terminal
+    local answer
+    printf '%s ' "$1" >/dev/tty
+    IFS= read -r answer </dev/tty || answer=""
+    case "${answer:-$2}" in y|Y|yes|Yes|YES) return 0 ;; esac
+    return 1
+}
+
+choose_agents() {   # choose_agents <default list> <root>: print the agents picked on the terminal
+    local names=(claude codex agy) about=("Claude Code (Anthropic)" "Codex CLI (OpenAI)" "Antigravity CLI (Google)")
+    local on=() i cur=0 key rest mark ver list=""
+    for i in 0 1 2; do if want "${names[i]}" "$1"; then on[i]=x; else on[i]=" "; fi; done
+    exec 3<>/dev/tty
+    printf '\nChoose the agents to install. Up/Down to move, Space or 1-3 to select, Enter to go on, q to quit.\n' >&3
+    while :; do
+        for i in 0 1 2; do
+            mark=" "; [ "$i" = "$cur" ] && mark=">"
+            ver=""
+            [ -L "$2/share/${names[i]}-box64/current" ] \
+                && ver="  installed: $(basename "$(readlink "$2/share/${names[i]}-box64/current")")"
+            printf '%s [%s] %-6s  %-25s%s\033[K\n' "$mark" "${on[i]}" "${names[i]}" "${about[i]}" "$ver" >&3
+        done
+        IFS= read -rsn1 key <&3 || key=q
+        case "$key" in
+            $'\e')
+                rest=""; IFS= read -rsn2 -t 0.1 rest <&3 || true
+                case "$rest" in
+                    "[A") cur=$(( (cur + 2) % 3 )) ;;
+                    "[B") cur=$(( (cur + 1) % 3 )) ;;
+                    "") exec 3>&-; return 1 ;;
+                esac ;;
+            k) cur=$(( (cur + 2) % 3 )) ;;
+            j) cur=$(( (cur + 1) % 3 )) ;;
+            " ") if [ "${on[cur]}" = x ]; then on[cur]=" "; else on[cur]=x; fi ;;
+            1|2|3) cur=$((key - 1)); if [ "${on[cur]}" = x ]; then on[cur]=" "; else on[cur]=x; fi ;;
+            q|Q) exec 3>&-; return 1 ;;
+            "")
+                list=""
+                for i in 0 1 2; do [ "${on[i]}" = x ] && list="$list,${names[i]}"; done
+                [ -n "$list" ] && break
+                printf '\a' >&3 ;;
+        esac
+        printf '\033[3A' >&3
+    done
+    printf '\n' >&3
+    exec 3>&-
+    echo "${list#,}"
+}
+
+# Check what the install needs, say what is missing and how to fix it. Uses main's agents, build, root and asset.
+check_requirements() {
+    local a pkgs="" glibc need=256 free dir answer
+    echo "== Check requirements"
+    glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p')"
+    [ -n "$glibc" ] || die "this needs a glibc based Linux"
+    if [ "$build" = 0 ] && ! version_ge "$glibc" 2.38; then
+        echo "  PROBLEM  glibc $glibc: the prebuilt Box64 needs glibc 2.38 or later"
+        if [ "$interactive" = 1 ] && ask "Build Box64 from source instead (about 20 minutes)? [Y/n]" y; then
+            build=1
+        else
+            die "use --build-box64 to build Box64 from source"
+        fi
+    else
+        echo "  OK       riscv64 Linux, glibc $glibc"
+    fi
+    if [ "$build" = 0 ]; then
+        if answer="$(is_rva23)"; then
+            asset=box64-riscv64-rva23.tar.gz
+            echo "  OK       RVA23 CPU: prebuilt rva23 Box64"
+        else
+            asset=box64-riscv64-rv64gc.tar.gz
+            echo "  OK       Not an RVA23 CPU (no $answer): prebuilt rv64gc Box64"
+        fi
+    fi
+
+    while :; do
+        pkgs=""
+        for a in curl:curl tar:tar sha256sum:coreutils sha512sum:coreutils flock:util-linux rg:ripgrep \
+                 cmp:diffutils; do
+            command -v "${a%%:*}" >/dev/null || pkgs="$pkgs ${a#*:}"
+        done
+        command -v jq >/dev/null || command -v python3 >/dev/null || pkgs="$pkgs python3"
+        if [ "$build" = 1 ]; then
+            for a in git:git cmake:cmake make:make gcc:gcc as:binutils; do
+                command -v "${a%%:*}" >/dev/null || pkgs="$pkgs ${a#*:}"
+            done
+        fi
+        pkgs="$(echo $pkgs | tr ' ' '\n' | awk '!seen[$0]++' | tr '\n' ' ')"
+        pkgs="${pkgs% }"
+        if [ -z "$pkgs" ]; then
+            echo "  OK       Needed tools are installed"
+            break
+        fi
+        echo "  MISSING  Packages: $pkgs"
+        if ! command -v apt-get >/dev/null; then
+            die "install these packages (Debian names), then run this again: $pkgs"
+        fi
+        if [ "$interactive" = 0 ] || ! ask "Install them now with 'sudo apt-get install $pkgs'? [Y/n]" y; then
+            die "install them with 'sudo apt install $pkgs', then run this again"
+        fi
+        # shellcheck disable=SC2086
+        sudo apt-get install -y $pkgs </dev/tty || die "apt-get install failed"
+    done
+
+    [ "$build" = 1 ] && need=$((need + 1200))
+    for a in claude codex agy; do
+        want "$a" "$agents" && [ ! -L "$root/share/$a-box64/current" ] || continue
+        case "$a" in claude) need=$((need + 2048)) ;; *) need=$((need + 1024)) ;; esac
+    done
+    dir="$root"
+    while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+    free="$(df -Pk "$dir" | awk 'NR == 2 { print int($4 / 1024) }')"
+    if [ "$free" -ge "$need" ]; then
+        echo "  OK       Disk: $(mb "$free") free in $dir, needs about $(mb "$need")"
+    else
+        echo "  WARNING  Disk: $(mb "$free") free in $dir, needs about $(mb "$need")"
+        if [ "$interactive" = 1 ]; then
+            ask "Continue anyway? [y/N]" n || die "cancelled"
+        fi
+    fi
+}
+
+version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -1)" = "$2" ]; }
+mb() { if [ "$1" -ge 1024 ]; then awk -v m="$1" 'BEGIN { printf "%.1f GB", m / 1024 }'; else echo "$1 MB"; fi; }
+
+# The RVA23 build needs these extensions of its -march that Linux reports. Prints the missing ones.
 is_rva23() {
     local isa base exts e missing=""
     isa="$(sed -n 's/^isa[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo | head -1)"
@@ -150,7 +293,7 @@ is_rva23() {
         case "$e" in zba|zbb|zbs) case "${base#rv64}" in *b*) continue ;; esac ;; esac
         case "$exts" in *"_${e}_"*) ;; *) missing="$missing $e" ;; esac
     done
-    [ -z "$missing" ] || { echo "Not an RVA23 CPU (missing:$missing): use the rv64gc build"; return 1; }
+    [ -z "$missing" ] || { echo "${missing# }"; return 1; }
 }
 
 put_box64() {   # put_box64 <new box64> <prefix>: replace only if it changed, so saved translations stay valid
@@ -174,7 +317,8 @@ put_launcher() {   # put_launcher <name> <file> <bin dir> <force>
     fi
     if [ -e "$dest" ] || [ -L "$dest" ]; then
         if ! is_ours "$dest"; then
-            if [ "$force" != 1 ]; then
+            if [ "$force" != 1 ] && { [ "$interactive" = 0 ] \
+                    || ! ask "$dest is not from this installer. Replace it (the old file is kept)? [y/N]" n; }; then
                 echo "NOTE: $dest is not from this installer, so it was not changed. Run again with --force."
                 return 0
             fi
