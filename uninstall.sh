@@ -1,6 +1,6 @@
 #!/bin/bash
 # uninstall.sh [--prefix DIR]: remove what install.sh added.
-#   curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/uninstall.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/uninstall.sh | bash
 # Use the same --prefix as the install (default ~/.local).
 # Keeps ~/.claude, ~/.claude.json, ~/.codex and ~/.gemini (your logins and settings).
 set -eu
@@ -17,7 +17,7 @@ main() {
     bin="$root/bin"
 
     for a in claude codex agy; do
-        if grep -qs '^# Launcher from ai-agent-riscv-port-collection' "$bin/$a"; then
+        if grep -qs '^# Launcher from riscv-agents' "$bin/$a"; then
             rm -f "$bin/$a"
         fi
         # Launchers from the earlier claude-box64 installer.
@@ -32,7 +32,7 @@ main() {
     # Only the cache folders the launchers made (<size>-<time>), and the Box64 build.
     find "$HOME/.cache/box64" -mindepth 1 -maxdepth 1 -type d -regex '.*/[0-9]+-[0-9]+' \
         -exec rm -rf {} + 2>/dev/null || true
-    rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/ai-agent-riscv"
+    rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/riscv-agents"
     echo "Removed. Your settings in ~/.claude, ~/.codex and ~/.gemini were kept."
 }
 

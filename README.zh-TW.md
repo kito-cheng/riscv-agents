@@ -1,4 +1,4 @@
-# ai-agent-riscv-port-collection
+# riscv-agents
 
 [English](README.md)
 
@@ -14,13 +14,13 @@
 只要透過以下指令安裝! 安裝程式會檢查你的系統缺少什麼，並告訴你怎麼補上。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/install.sh | bash
 ```
 
 預設會安裝 claude, codex 以及 agy, 但如果你只想安裝其中一個, 可以在安裝過程中選擇，或是透過 `--agents` 指定：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/install.sh \
     | bash -s -- --agents codex
 ```
 
@@ -131,7 +131,7 @@ agy：
 ## 移除
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/uninstall.sh | bash
 ```
 
 如果安裝時用了 `--prefix`，加上 `-s -- --prefix DIR`。這會保留 `~/.claude`、`~/.claude.json`、`~/.codex` 和
@@ -161,7 +161,7 @@ curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-coll
 | `DIR/share/codex-box64/`        | Codex。保留兩個版本                                                 |
 | `DIR/share/agy-box64/`          | agy。保留兩個版本                                                   |
 | `~/.cache/box64/<size>-<time>/` | 存下的轉譯結果，每個 Box64 建置一個資料夾。舊資料夾會留著，可以刪除 |
-| `~/.cache/ai-agent-riscv/`      | `--build-box64` 的 Box64 原始碼和建置目錄，約 1.1 GB。可以刪除      |
+| `~/.cache/riscv-agents/`        | `--build-box64` 的 Box64 原始碼和建置目錄，約 1.1 GB。可以刪除      |
 
 ## 問題排除
 

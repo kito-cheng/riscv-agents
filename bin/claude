@@ -1,6 +1,6 @@
 #!/bin/bash
 # claude: run the official x86-64 Claude Code under a patched Box64.
-# Launcher from ai-agent-riscv-port-collection; install.sh replaces it.
+# Launcher from riscv-agents; install.sh replaces it.
 #
 # Files in PREFIX (<install root>/share/claude-box64, found from this file):
 #   box64               patched Box64

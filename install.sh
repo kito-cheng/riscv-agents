@@ -1,6 +1,6 @@
 #!/bin/bash
 # install.sh: install Claude Code, Codex and agy on riscv64 Linux, run by a patched Box64.
-#   curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/install.sh | bash
 #   curl -fsSL .../install.sh | bash -s -- --agents claude,codex
 # Options:
 #   --prefix DIR        install into DIR/bin and DIR/share (default ~/.local)
@@ -20,8 +20,8 @@ tmp=""
 interactive=0
 
 main() {
-    local repo_url="${AGENT_RISCV_REPO:-https://github.com/kito-cheng/ai-agent-riscv-port-collection}"
-    local repo_ref="${AGENT_RISCV_REF:-refs/heads/main}"
+    local repo_url="${RISCV_AGENTS_REPO:-https://github.com/kito-cheng/riscv-agents}"
+    local repo_ref="${RISCV_AGENTS_REF:-refs/heads/main}"
     local release_url="${BOX64_RELEASE_URL:-https://github.com/kito-cheng/box64/releases/latest/download}"
     local asset
     local root="$HOME/.local" agents="" build=0 proxy="" force=0 claude_ver="" yes=0
@@ -97,7 +97,7 @@ main() {
     echo "== Install Box64"
     if [ "$build" = 1 ]; then
         "$src/scripts/build-box64.sh"
-        put_box64 "${XDG_CACHE_HOME:-$HOME/.cache}/ai-agent-riscv/box64-src/build/box64" "$prefix"
+        put_box64 "${XDG_CACHE_HOME:-$HOME/.cache}/riscv-agents/box64-src/build/box64" "$prefix"
     else
         curl -fL --max-time 600 "$(progress)" -o "$tmp/$asset" "$release_url/$asset" \
             || die "cannot download $release_url/$asset"
@@ -153,7 +153,7 @@ usage() { sed -n 2,15p "$self" 2>/dev/null | cut -c3- || echo "see README.md"; }
 die() { echo "install: $*" >&2; exit 1; }
 want() { case ",$2," in *",$1,"*) return 0 ;; esac; return 1; }
 progress() { if [ -t 2 ]; then echo --progress-bar; else echo -sS; fi; }
-is_ours() { grep -qs '^# Launcher from ai-agent-riscv-port-collection' "$1"; }
+is_ours() { grep -qs '^# Launcher from riscv-agents' "$1"; }
 # Launchers from the earlier claude-box64 installer, which named them <agent>-box64.
 is_old() { grep -qs "^# $2-box64: run the official" "$1"; }
 

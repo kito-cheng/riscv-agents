@@ -1,4 +1,4 @@
-# ai-agent-riscv-port-collection
+# riscv-agents
 
 [中文版](README.zh-TW.md)
 
@@ -14,7 +14,7 @@ downloads a prebuilt copy of it, or builds it from source.
 Install with one command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/install.sh | bash
 ```
 
 On a terminal, the installer asks which tools to install, checks what your system needs and tells you what is
@@ -22,7 +22,7 @@ missing, then asks before it starts. It installs Claude Code, Codex and agy by d
 questions, use `--agents`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/install.sh \
+curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/install.sh \
     | bash -s -- --agents codex
 ```
 
@@ -135,7 +135,7 @@ If something is wrong, run `<tool> --box64-rollback`.
 ## Remove
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kito-cheng/ai-agent-riscv-port-collection/main/uninstall.sh | bash
+curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/uninstall.sh | bash
 ```
 
 Add `-s -- --prefix DIR` if you installed with `--prefix`. This keeps `~/.claude`, `~/.claude.json`, `~/.codex`
@@ -167,7 +167,7 @@ Set these in your environment. To change the proxy choice, run the installer wit
 | `DIR/share/agy-box64/`          | agy. Keeps two versions                                                      |
 | `~/.cache/box64/<size>-<time>/` | Saved translations, one folder per Box64 build. Old folders stay; you can    |
 |                                 | delete them                                                                  |
-| `~/.cache/ai-agent-riscv/`      | Box64 source and build from `--build-box64`, about 1.1 GB. You can delete it |
+| `~/.cache/riscv-agents/`        | Box64 source and build from `--build-box64`, about 1.1 GB. You can delete it |
 
 ## Problems
 

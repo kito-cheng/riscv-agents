@@ -1,6 +1,6 @@
 #!/bin/bash
 # build-box64.sh [--src DIR] [--no-fetch] [--rva23] [--package FILE]: get the patched Box64 source and build it.
-#   --src DIR       source folder (default: ~/.cache/ai-agent-riscv/box64-src); the result is DIR/build/box64
+#   --src DIR       source folder (default: ~/.cache/riscv-agents/box64-src); the result is DIR/build/box64
 #   --no-fetch      build the source in DIR as it is
 #   --rva23         build for RVA23 machines into DIR/build-rva23 (needs GCC 15)
 #   --package FILE  also write a release archive FILE (.tar.gz) and FILE.sha256
@@ -8,7 +8,7 @@
 set -eu
 repo="${BOX64_REPO:-https://github.com/kito-cheng/box64.git}"
 branch="${BOX64_BRANCH:-kito-dev}"
-src="${XDG_CACHE_HOME:-$HOME/.cache}/ai-agent-riscv/box64-src"
+src="${XDG_CACHE_HOME:-$HOME/.cache}/riscv-agents/box64-src"
 jobs="${JOBS:-$(nproc)}"
 march=rv64gc
 build=build
