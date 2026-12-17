@@ -26,12 +26,15 @@ while [ $# -gt 0 ]; do
         --src) [ $# -ge 2 ] || die "--src needs a folder"; src="$2"; shift ;;
         --no-fetch) fetch=0 ;;
         --rva23) march="$RVA23_MARCH"; build=build-rva23 ;;
-        --package) [ $# -ge 2 ] || die "--package needs a file"; package="$(realpath -m "$2")"; shift ;;
+        --package) [ $# -ge 2 ] || die "--package needs a file"; package="$2"; shift ;;
         -h|--help) sed -n 2,7p "$0" | cut -c3-; exit 0 ;;
         *) die "unknown option: $1" ;;
     esac
     shift
 done
+
+# BusyBox realpath has no -m.
+case "$package" in ""|/*) ;; *) package="$PWD/$package" ;; esac
 
 for t in git cmake cc make python3 ld.bfd; do
     command -v "$t" >/dev/null || die "missing tool: $t (see README.md)"
@@ -51,9 +54,12 @@ commit="$(git -C "$src" rev-parse HEAD)"
 
 # Box64 makes src/git_head.h only when it is missing, so it can name an older commit.
 rm -f "$src/src/git_head.h"
+# Box32 does not build with musl.
+extra=()
+case "$(cc -dumpmachine)" in *musl*) extra+=(-DBOX32=OFF) ;; esac
 # Box64 does not link with lld, so use ld.bfd.
 cmake -S "$src" -B "$src/$build" -DRV64=1 -DRV64_DYNAREC=ON -DRV64_MARCH="$march" \
-    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=bfd
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=bfd "${extra[@]}"
 cmake --build "$src/$build" -j "$jobs" --target box64
 echo "Built $src/$build/box64 (${commit:0:12}, -march=$march)"
 
@@ -80,7 +86,7 @@ commit:   $commit
 march:    $march
 arch:     $attr
 compiler: $(cc --version | head -1)
-glibc:    $(ldd --version | head -1)
+libc:     $(ldd --version 2>&1 | head -1)
 EOF
     tar -czf "$package" -C "$stage" box64
     (cd "$(dirname "$package")" && sha256sum "$(basename "$package")" > "$(basename "$package").sha256")

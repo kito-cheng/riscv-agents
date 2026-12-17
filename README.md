@@ -173,10 +173,12 @@ Set these in your environment. To change the proxy choice, run the installer wit
 
 | Problem                                                     | Fix                                                    |
 |-------------------------------------------------------------|--------------------------------------------------------|
-| `MISSING  Packages: ...`                                    | Install them with apt, as the installer suggests       |
+| `MISSING  Packages: ...`                                    | Install them with apt or apk, as the installer         |
+|                                                             | suggests                                               |
 | `... does not run on this machine`                          | Your glibc is too old for the prebuilt Box64. Use      |
 |                                                             | `--build-box64`                                        |
-| `Box64 needs a Linux distribution with glibc`               | Use a glibc distribution, not Alpine                   |
+| `Box64 needs a Linux distribution with glibc or musl`       | Use a distribution based on glibc (such as Debian) or  |
+|                                                             | musl (such as Alpine)                                  |
 | `Exec format error` from `grep`, `find` or `rg`             | Start the tool with this launcher, not the x86 file. A |
 |                                                             | new version may also have changed how it works; roll   |
 |                                                             | back                                                   |
@@ -189,7 +191,8 @@ Set these in your environment. To change the proxy choice, run the installer wit
 
 - Tested on SpacemiT K3 (X100 cores, Bianbu 4.0, VLEN 256 and 1024) with the `rva23` build, and SpacemiT K1 (X60
   cores, Debian 13) with the `rv64gc` build. The K1 traps on misaligned vector accesses, so Box64 does not use the
-  vector extension there, which makes it slower.
+  vector extension there, which makes it slower. On musl distributions such as Alpine, the `musl` build (rv64gc)
+  is tested on a StarFive VisionFive 2 (U74 cores, Alpine 3.25).
 - Background sessions (`claude --bg`) are not tested.
 - Codex runs commands without its sandbox (see above).
 - Codex voice input is not supported: it needs x86 GStreamer libraries.

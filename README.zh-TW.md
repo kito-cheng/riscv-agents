@@ -165,23 +165,25 @@ curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/uninst
 
 ## 問題排除
 
-| 問題                                            | 解法                                                       |
-|-------------------------------------------------|------------------------------------------------------------|
-| `MISSING  Packages: ...`                        | 照安裝程式的提示用 apt 安裝                                |
-| `... does not run on this machine`              | 你的 glibc 對預先建置的 Box64 來說太舊。用 `--build-box64` |
-| `Box64 needs a Linux distribution with glibc`   | 請改用 glibc 的發行版，不能用 Alpine                       |
-| `grep`、`find` 或 `rg` 出現 `Exec format error` | 用這個啟動器啟動工具，不要直接執行 x86 檔案。也可能是      |
-|                                                 | 新版本改了運作方式；請 rollback                            |
-| 檔案「不是 UTF-8」，或 `~/.claude.json`「損壞」 | 你的 Box64 太舊。重新執行安裝程式                          |
-| 更新後 crash                                    | `<tool> --box64-rollback`                                  |
-| `Not logged in`                                 | 執行工具並登入                                             |
-| `this only runs on riscv64`                     | 你在 x86 上。請看「共用的家目錄」                          |
+| 問題                                                  | 解法                                                       |
+|-------------------------------------------------------|------------------------------------------------------------|
+| `MISSING  Packages: ...`                              | 照安裝程式的提示用 apt 或 apk 安裝                         |
+| `... does not run on this machine`                    | 你的 glibc 對預先建置的 Box64 來說太舊。用 `--build-box64` |
+| `Box64 needs a Linux distribution with glibc or musl` | 請改用以 glibc（如 Debian）或 musl（如 Alpine）為基礎      |
+|                                                       | 的發行版                                                   |
+| `grep`、`find` 或 `rg` 出現 `Exec format error`       | 用這個啟動器啟動工具，不要直接執行 x86 檔案。也可能是      |
+|                                                       | 新版本改了運作方式；請 rollback                            |
+| 檔案「不是 UTF-8」，或 `~/.claude.json`「損壞」       | 你的 Box64 太舊。重新執行安裝程式                          |
+| 更新後 crash                                          | `<tool> --box64-rollback`                                  |
+| `Not logged in`                                       | 執行工具並登入                                             |
+| `this only runs on riscv64`                           | 你在 x86 上。請看「共用的家目錄」                          |
 
 ## 限制
 
 - 測試過的環境：SpacemiT K3（X100 核心，Bianbu 4.0，VLEN 256 和 1024）搭配 `rva23` 版本，以及 SpacemiT K1（X60
   核心，Debian 13）搭配 `rv64gc` 版本。K1 遇到未對齊的 vector 存取會 trap，所以 Box64 在那裡不使用 vector
-  擴充，速度會比較慢。
+  擴充，速度會比較慢。Alpine 等 musl 發行版使用 `musl` 版本（rv64gc），在 StarFive VisionFive 2（U74 核心，
+  Alpine 3.25）上測試過。
 - 背景 session（`claude --bg`）沒有測試過。
 - Codex 執行指令時不使用它的 sandbox（見上文）。
 - 不支援 Codex 的語音輸入：它需要 x86 的 GStreamer 函式庫。

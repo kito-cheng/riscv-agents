@@ -25,7 +25,7 @@ main() {
     local release_url="${BOX64_RELEASE_URL:-https://github.com/kito-cheng/box64/releases/latest/download}"
     local asset
     local root="$HOME/.local" agents="" build=0 proxy="" force=0 claude_ver="" yes=0
-    local src prefix bin config a glibc
+    local src prefix bin config a glibc libc=glibc
 
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -49,10 +49,18 @@ main() {
     [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = riscv64 ] \
         || die "this needs riscv64 Linux, not $(uname -s) $(uname -m)"
     glibc="$(getconf GNU_LIBC_VERSION 2>/dev/null | sed -n 's/^glibc //p' || true)"
-    [ -n "$glibc" ] || die "Box64 needs a Linux distribution with glibc; musl based ones such as Alpine do not work"
+    if [ -z "$glibc" ]; then
+        [ -e /lib/ld-musl-riscv64.so.1 ] || die "Box64 needs a Linux distribution with glibc or musl"
+        libc=musl
+    fi
     if [ "$yes" = 0 ] && [ -t 1 ] && ( : <>/dev/tty ) 2>/dev/null; then interactive=1; fi
 
-    root="$(realpath -m "$root")"
+    # BusyBox realpath has no -m.
+    if realpath -m / >/dev/null 2>&1; then
+        root="$(realpath -m "$root")"
+    else
+        case "$root" in /*) ;; *) root="$PWD/$root" ;; esac
+    fi
     prefix="$root/share/claude-box64"
     bin="$root/bin"
     config="$prefix/config"
@@ -105,7 +113,7 @@ main() {
             || die "cannot download $release_url/$asset"
         curl -fsSL --max-time 60 -o "$tmp/$asset.sha256" "$release_url/$asset.sha256" \
             || die "cannot download $release_url/$asset.sha256"
-        (cd "$tmp" && sha256sum -c --quiet "$asset.sha256") || die "checksum mismatch for $asset"
+        (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null) || die "checksum mismatch for $asset"
         tar -xzf "$tmp/$asset" -C "$tmp" box64/box64 box64/BUILDINFO
         sed -n 's/^commit: */Box64 commit /p' "$tmp/box64/BUILDINFO"
         put_box64 "$tmp/box64/box64" "$prefix"
@@ -208,12 +216,14 @@ choose_agents() {   # choose_agents <default list> <root>: print the agents pick
     echo "${list#,}"
 }
 
-# Check what the install needs, say what is missing and how to fix it. Uses main's agents, build, root, glibc
-# and asset.
+# Check what the install needs, say what is missing and how to fix it. Uses main's agents, build, root, glibc,
+# libc and asset.
 check_requirements() {
     local a pkgs="" need=256 free dir answer
     echo "== Check requirements"
-    if [ "$build" = 0 ] && ! version_ge "$glibc" 2.38; then
+    if [ "$libc" = musl ]; then
+        echo "  OK       riscv64 Linux, musl"
+    elif [ "$build" = 0 ] && ! version_ge "$glibc" 2.38; then
         echo "  PROBLEM  glibc $glibc: the prebuilt Box64 needs glibc 2.38 or later"
         if [ "$interactive" = 1 ] && ask "Build Box64 from source instead (about 20 minutes)? [Y/n]" y; then
             build=1
@@ -223,7 +233,10 @@ check_requirements() {
     else
         echo "  OK       riscv64 Linux, glibc $glibc"
     fi
-    if [ "$build" = 0 ]; then
+    if [ "$build" = 0 ] && [ "$libc" = musl ]; then
+        asset=box64-riscv64-musl.tar.gz
+        echo "  OK       musl: prebuilt musl (rv64gc) Box64"
+    elif [ "$build" = 0 ]; then
         if answer="$(is_rva23)"; then
             asset=box64-riscv64-rva23.tar.gz
             echo "  OK       RVA23 CPU: prebuilt rva23 Box64"
@@ -233,18 +246,31 @@ check_requirements() {
         fi
     fi
 
+    # tool:Debian package:Alpine package
+    local pm=apt-get col=2 sudo=""
+    if [ "$libc" = musl ]; then pm=apk; col=3; fi
+    [ "$(id -u)" = 0 ] || sudo="$(command -v sudo || command -v doas || echo sudo)"
     while :; do
         pkgs=""
-        for a in curl:curl tar:tar sha256sum:coreutils sha512sum:coreutils flock:util-linux setsid:util-linux \
-                 rg:ripgrep \
-                 cmp:diffutils; do
-            command -v "${a%%:*}" >/dev/null || pkgs="$pkgs ${a#*:}"
+        for a in curl:curl:curl tar:tar:tar sha256sum:coreutils:coreutils sha512sum:coreutils:coreutils \
+                 flock:util-linux:flock setsid:util-linux:util-linux-misc rg:ripgrep:ripgrep cmp:diffutils:diffutils; do
+            command -v "${a%%:*}" >/dev/null || pkgs="$pkgs $(echo "$a" | cut -d: -f$col)"
         done
+        # The launchers need these options, which BusyBox does not have.
+        timeout --foreground 5 true 2>/dev/null || pkgs="$pkgs coreutils"
+        setsid -w true 2>/dev/null || pkgs="$pkgs $([ $col = 3 ] && echo util-linux-misc || echo util-linux)"
         command -v jq >/dev/null || command -v python3 >/dev/null || pkgs="$pkgs python3"
         if [ "$build" = 1 ]; then
-            for a in git:git cmake:cmake make:make gcc:gcc as:binutils; do
-                command -v "${a%%:*}" >/dev/null || pkgs="$pkgs ${a#*:}"
+            for a in git:git:git cmake:cmake:cmake make:make:make gcc:gcc:build-base as:binutils:build-base \
+                     python3:python3:python3; do
+                command -v "${a%%:*}" >/dev/null || pkgs="$pkgs $(echo "$a" | cut -d: -f$col)"
             done
+            if [ "$libc" = musl ]; then
+                for a in bash linux-headers argp-standalone musl-fts-dev musl-obstack-dev libucontext-dev \
+                         musl-legacy-error; do
+                    apk info -e "$a" >/dev/null 2>&1 || pkgs="$pkgs $a"
+                done
+            fi
         fi
         pkgs="$(echo $pkgs | tr ' ' '\n' | awk '!seen[$0]++' | tr '\n' ' ')"
         pkgs="${pkgs% }"
@@ -253,14 +279,16 @@ check_requirements() {
             break
         fi
         echo "  MISSING  Packages: $pkgs"
-        if ! command -v apt-get >/dev/null; then
+        local cmd="$pm install -y"
+        [ "$pm" = apk ] && cmd="apk add"
+        cmd="${sudo:+$sudo }$cmd $pkgs"
+        if ! command -v "$pm" >/dev/null; then
             die "install these packages (Debian names), then run this again: $pkgs"
         fi
-        if [ "$interactive" = 0 ] || ! ask "Install them now with 'sudo apt-get install $pkgs'? [Y/n]" y; then
-            die "install them with 'sudo apt install $pkgs', then run this again"
+        if [ "$interactive" = 0 ] || ! ask "Install them now with '$cmd'? [Y/n]" y; then
+            die "install them with '$cmd', then run this again"
         fi
-        # shellcheck disable=SC2086
-        sudo apt-get install -y $pkgs </dev/tty || die "apt-get install failed"
+        $cmd </dev/tty || die "$pm failed"
     done
 
     [ "$build" = 1 ] && need=$((need + 1200))
