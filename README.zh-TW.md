@@ -182,13 +182,12 @@ curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/uninst
 
 ## 限制
 
-- 測試過的環境：SpacemiT K3（X100 核心，Bianbu 4.0，VLEN 256 和 1024）搭配 `rva23` 版本，以及 SpacemiT K1（X60
-  核心，Debian 13）搭配 `rv64gc` 版本。K1 遇到未對齊的 vector 存取會 trap，所以 Box64 在那裡不使用 vector
-  擴充，速度會比較慢。Alpine 等 musl 發行版使用 `musl` 版本（rv64gc），在 StarFive VisionFive 2（U74 核心，
-  Alpine 3.25）上測試過。
-- 背景 session（`claude --bg`）沒有測試過。
+- 測試過的環境：
+  - SpacemiT K3（Bianbu 4.0）搭配 `rva23` 版本。
+  - SpacemiT K1（Debian 13）搭配 `rv64gc` 版本。K1 遇到未對齊的 vector 存取會 trap，所以 Box64 在那裡不使用
+    vector 擴充，速度會比較慢。
+  - StarFive VisionFive 2（Alpine 3.25）搭配 `musl` 版本（rv64gc），用於 Alpine 等 musl 發行版。
 - Codex 執行指令時不使用它的 sandbox（見上文）。
 - 不支援 Codex 的語音輸入：它需要 x86 的 GStreamer 函式庫。
 - Claude Code 的 `--allowedTools=Grep,Glob` 改動依賴內部行為，新版本可能會改變。
-- Box64 的 patch 是個人使用。不會送到上游 Box64。上游不接受 AI 寫的 pull request，而這些 patch 是用 AI 寫的。
 - 這些工具不屬於這個 repo。安裝程式會從 Anthropic、npm（OpenAI）和 Google 下載它們。

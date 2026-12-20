@@ -191,15 +191,13 @@ Set these in your environment. To change the proxy choice, run the installer wit
 
 ## Limits
 
-- Tested on SpacemiT K3 (X100 cores, Bianbu 4.0, VLEN 256 and 1024) with the `rva23` build, and SpacemiT K1 (X60
-  cores, Debian 13) with the `rv64gc` build. The K1 traps on misaligned vector accesses, so Box64 does not use the
-  vector extension there, which makes it slower. On musl distributions such as Alpine, the `musl` build (rv64gc)
-  is tested on a StarFive VisionFive 2 (U74 cores, Alpine 3.25).
-- Background sessions (`claude --bg`) are not tested.
+- Tested on:
+  - SpacemiT K3 (Bianbu 4.0) with the `rva23` build.
+  - SpacemiT K1 (Debian 13) with the `rv64gc` build. The K1 traps on misaligned vector accesses, so Box64 does not
+    use the vector extension there, which makes it slower.
+  - StarFive VisionFive 2 (Alpine 3.25) with the `musl` build (rv64gc), used on musl distributions such as Alpine.
 - Codex runs commands without its sandbox (see above).
 - Codex voice input is not supported: it needs x86 GStreamer libraries.
 - The Claude Code `--allowedTools=Grep,Glob` change uses internal behavior that a new version may change.
-- The Box64 patches are for personal use. They are not sent to upstream Box64. Upstream does not take AI-written
-  pull requests, and these patches were written with AI.
 - The tools are not part of this repo. The installer downloads them from Anthropic, npm (OpenAI) and Google.
 
