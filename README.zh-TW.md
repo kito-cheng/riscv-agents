@@ -175,6 +175,8 @@ curl -fsSL https://raw.githubusercontent.com/kito-cheng/riscv-agents/main/uninst
 |                                                       | 新版本改了運作方式；請 rollback                            |
 | 檔案「不是 UTF-8」，或 `~/.claude.json`「損壞」       | 你的 Box64 太舊。重新執行安裝程式                          |
 | 更新後 crash                                          | `<tool> --box64-rollback`                                  |
+| 工具 crash                                            | Box64 的訊息和 crash dump 寫在                             |
+|                                                       | `~/.local/share/<tool>-box64/logs/box64-<pid>.log`         |
 | `Not logged in`                                       | 執行工具並登入                                             |
 | `this only runs on riscv64`                           | 你在 x86 上。請看「共用的家目錄」                          |
 

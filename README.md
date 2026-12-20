@@ -184,6 +184,8 @@ Set these in your environment. To change the proxy choice, run the installer wit
 |                                                             | back                                                   |
 | The file is "not UTF-8", or `~/.claude.json` is "corrupted" | Your Box64 is too old. Run the installer again         |
 | Crash after an update                                       | `<tool> --box64-rollback`                              |
+| The tool crashes                                            | Box64 writes its messages, with the crash dump, to     |
+|                                                             | `~/.local/share/<tool>-box64/logs/box64-<pid>.log`     |
 | `Not logged in`                                             | Run the tool and log in                                |
 | `this only runs on riscv64`                                 | You are on x86. See "Shared home folder"               |
 

@@ -227,4 +227,20 @@ for a in "$@"; do
     esac
 done
 [ "$sandbox" = 1 ] && opts+=(-c 'sandbox_mode="danger-full-access"')
+# Send Box64's messages to a file per process, not the terminal: with
+# BOX64_LOG=0 a crash leaves no dump at all, and the terminal output is gone
+# once the pane closes. Set BOX64_TRACE_FILE yourself to turn this off
+# (BOX64_TRACE_FILE=stderr). Logs of exited processes go after 7 days; a running
+# session writes only at start and on a crash, so mtime alone is not enough.
+if [ -z "${BOX64_TRACE_FILE:-}" ] && mkdir -p "$PREFIX/logs" 2>/dev/null; then
+    find "$PREFIX/logs" -name 'box64-*.log' -mtime +7 2>/dev/null | while read -r f; do
+        pid="${f##*/box64-}"; pid="${pid%%[-.]*}"
+        [ -d "/proc/$pid" ] || rm -f "$f"
+    done
+    export BOX64_TRACE_FILE="$PREFIX/logs/box64-%pid.log"
+    [ "$BOX64_LOG" = 0 ] && export BOX64_LOG=1
+    # At BOX64_LOG=1 Box64 prints warnings about the distribution's rc file
+    # to the terminal before it opens the trace file.
+    export BOX64_NORCFILES="${BOX64_NORCFILES:-1}"
+fi
 exec "$box64" "$binary" "${opts[@]}" "$@"
